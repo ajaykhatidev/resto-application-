@@ -7,6 +7,7 @@ const envSchema = z.object({
   PORT: z.coerce.number().default(5000),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   FRONTEND_URL: z.string().default('http://localhost:5173'),
+  CORS_ORIGINS: z.string().optional().default(''),
   BACKEND_PUBLIC_URL: z.string().default('http://localhost:5000'),
   SUPABASE_URL: z.string().url('Valid SUPABASE_URL is required'),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1, 'SUPABASE_SERVICE_ROLE_KEY is required'),
@@ -27,3 +28,10 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
+
+export function getAllowedOrigins(): string[] {
+  const raw = [env.FRONTEND_URL, ...env.CORS_ORIGINS.split(',')]
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  return Array.from(new Set(raw));
+}

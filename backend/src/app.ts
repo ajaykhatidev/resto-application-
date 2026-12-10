@@ -2,7 +2,7 @@ import path from 'path';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
-import { env } from './config/env';
+import { getAllowedOrigins } from './config/env';
 import { errorHandler } from './middleware/errorHandler';
 import adminRoutes from './routes/admin.routes';
 import authRoutes from './routes/auth.routes';
@@ -21,7 +21,7 @@ export function createApp() {
   );
   app.use(
     cors({
-      origin: env.FRONTEND_URL,
+      origin: getAllowedOrigins(),
       credentials: true,
     })
   );
