@@ -1,5 +1,5 @@
 import { supabase, withUpdatedAt } from '../config/supabase';
-import { OrderStatus, PaymentStatus, TableSessionStatus } from '../types/db';
+import { OrderStatus, PaymentMethod, PaymentStatus, TableSessionStatus } from '../types/db';
 import { sendPaymentWhatsAppForSession } from './whatsapp.service';
 
 let workerInterval: NodeJS.Timeout | null = null;
@@ -8,7 +8,7 @@ let isProcessingTick = false;
 export async function schedulePaymentWhatsAppIfAllOrdersCompleted(sessionId: string) {
   const { data: session, error: sessionErr } = await supabase
     .from('table_sessions')
-    .select('id, restaurant_id, status, payment_status, whatsapp_sent_at')
+    .select('id, restaurant_id, status, payment_status, payment_method, whatsapp_sent_at')
     .eq('id', sessionId)
     .maybeSingle();
 
@@ -16,6 +16,7 @@ export async function schedulePaymentWhatsAppIfAllOrdersCompleted(sessionId: str
   if (
     session.status !== TableSessionStatus.OPEN ||
     session.payment_status !== PaymentStatus.UNPAID ||
+    session.payment_method !== PaymentMethod.ONLINE ||
     session.whatsapp_sent_at
   ) {
     return;
@@ -66,6 +67,7 @@ async function processDueWhatsAppMessages() {
       .select('id')
       .eq('status', TableSessionStatus.OPEN)
       .eq('payment_status', PaymentStatus.UNPAID)
+      .eq('payment_method', PaymentMethod.ONLINE)
       .is('whatsapp_sent_at', null)
       .not('whatsapp_scheduled_at', 'is', null)
       .lte('whatsapp_scheduled_at', nowIso)

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
+  BarChart3,
   ChefHat,
   ClipboardList,
   LogOut,
@@ -41,6 +42,7 @@ export function AppShell({
   } else if (user?.role === 'RESTRO_ADMIN') {
     navItems.push(
       { to: '/restro', label: 'Live Orders & Billing', icon: <ClipboardList className="h-4 w-4" /> },
+      { to: '/restro/analytics', label: 'Analytics', icon: <BarChart3 className="h-4 w-4" /> },
       { to: '/restro/menu', label: 'Menu & Availability', icon: <UtensilsCrossed className="h-4 w-4" /> },
       { to: '/restro/tables', label: 'Tables & QR Codes', icon: <QrCode className="h-4 w-4" /> },
       { to: '/restro/staff', label: 'Kitchen & Waiters', icon: <Users className="h-4 w-4" /> },

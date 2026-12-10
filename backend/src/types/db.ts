@@ -23,6 +23,12 @@ export enum PaymentStatus {
   PAID = 'PAID',
 }
 
+export enum PaymentMethod {
+  ONLINE = 'ONLINE',
+  COUNTER = 'COUNTER',
+  CASH = 'CASH',
+}
+
 export interface RestaurantRow {
   id: string;
   name: string;
@@ -96,6 +102,7 @@ export interface TableSessionRow {
   customer_phone: string;
   status: TableSessionStatus;
   payment_status: PaymentStatus;
+  payment_method: PaymentMethod;
   whatsapp_scheduled_at: string | null;
   whatsapp_sent_at: string | null;
   whatsapp_message: string | null;

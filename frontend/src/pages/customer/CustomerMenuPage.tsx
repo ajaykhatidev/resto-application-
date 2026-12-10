@@ -13,7 +13,7 @@ import {
 import { OrderStatusBadge, PaymentStatusBadge } from '../../components/StatusBadge';
 import { apiRequest, getAssetUrl } from '../../lib/api';
 import { createCustomerSessionSocket, createPublicMenuSocket } from '../../lib/socket';
-import { MenuCategory, MenuItem, Order } from '../../types';
+import { MenuCategory, MenuItem, Order, PaymentMethod } from '../../types';
 
 interface PublicMenuResponse {
   restaurant: {
@@ -37,6 +37,7 @@ interface PublicMenuResponse {
     customerName: string;
     customerPhone: string;
     paymentStatus: 'UNPAID' | 'PAID';
+    paymentMethod: PaymentMethod;
     whatsappSentAt: string | null;
   } | null;
 }
@@ -48,6 +49,7 @@ interface SessionDetailsResponse {
     customerPhone: string;
     status: 'OPEN' | 'CLOSED';
     paymentStatus: 'UNPAID' | 'PAID';
+    paymentMethod: PaymentMethod;
     whatsappScheduledAt: string | null;
     whatsappSentAt: string | null;
     paidAt: string | null;
@@ -82,6 +84,7 @@ export function CustomerMenuPage() {
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('ONLINE');
   const [notes, setNotes] = useState('');
   const [placingOrder, setPlacingOrder] = useState(false);
 
@@ -136,10 +139,18 @@ export function CustomerMenuPage() {
             const saved = JSON.parse(savedRaw) as {
               customerName?: string;
               customerPhone?: string;
+              paymentMethod?: PaymentMethod;
               sessionId?: string;
             };
             if (saved.customerName) setCustomerName(saved.customerName);
             if (saved.customerPhone) setCustomerPhone(saved.customerPhone);
+            if (
+              saved.paymentMethod === 'ONLINE' ||
+              saved.paymentMethod === 'COUNTER' ||
+              saved.paymentMethod === 'CASH'
+            ) {
+              setPaymentMethod(saved.paymentMethod);
+            }
             if (saved.sessionId && data.activeSession?.id === saved.sessionId) {
               setSessionId(saved.sessionId);
             }
@@ -152,6 +163,9 @@ export function CustomerMenuPage() {
           setSessionId(data.activeSession.id);
           setCustomerName((prev) => prev || data.activeSession!.customerName);
           setCustomerPhone((prev) => prev || data.activeSession!.customerPhone);
+          if (data.activeSession.paymentMethod) {
+            setPaymentMethod(data.activeSession.paymentMethod);
+          }
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Unable to load menu');
@@ -252,6 +266,7 @@ export function CustomerMenuPage() {
           qrToken,
           customerName: customerName.trim(),
           customerPhone: customerPhone.trim(),
+          paymentMethod,
           notes: notes.trim() || undefined,
           items: cartItems.map((c) => ({
             menuItemId: c.item.id,
@@ -265,6 +280,7 @@ export function CustomerMenuPage() {
         JSON.stringify({
           customerName: customerName.trim(),
           customerPhone: customerPhone.trim(),
+          paymentMethod,
           sessionId: res.sessionId,
         })
       );
@@ -493,7 +509,16 @@ export function CustomerMenuPage() {
                         Total: {currency} {sessionDetails.session.grandTotal.toFixed(2)}
                       </div>
                     </div>
-                    <PaymentStatusBadge status={sessionDetails.session.paymentStatus} />
+                    <div className="flex flex-col items-end gap-1">
+                      <PaymentStatusBadge status={sessionDetails.session.paymentStatus} />
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                        {sessionDetails.session.paymentMethod === 'COUNTER'
+                          ? 'Pay at Counter'
+                          : sessionDetails.session.paymentMethod === 'CASH'
+                            ? 'Cash Payment'
+                            : 'Online (QR / WhatsApp)'}
+                      </span>
+                    </div>
                   </div>
 
                   {paymentQrUrl && (
@@ -657,6 +682,52 @@ export function CustomerMenuPage() {
                     placeholder="WhatsApp Number (e.g. 9876543210) *"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                   />
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-1.5 text-xs font-semibold text-slate-700">
+                  How would you like to pay? *
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('ONLINE')}
+                    className={`rounded-xl border p-2.5 text-left transition ${
+                      paymentMethod === 'ONLINE'
+                        ? 'border-orange-600 bg-orange-50 ring-1 ring-orange-600'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-slate-900">Online</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">QR / UPI</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('COUNTER')}
+                    className={`rounded-xl border p-2.5 text-left transition ${
+                      paymentMethod === 'COUNTER'
+                        ? 'border-orange-600 bg-orange-50 ring-1 ring-orange-600'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-slate-900">Counter</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">Billing desk</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('CASH')}
+                    className={`rounded-xl border p-2.5 text-left transition ${
+                      paymentMethod === 'CASH'
+                        ? 'border-orange-600 bg-orange-50 ring-1 ring-orange-600'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-slate-900">Cash</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">Pay in cash</div>
+                  </button>
                 </div>
               </div>
 

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { supabase, withUpdatedAt } from '../config/supabase';
 import { asyncHandler, HttpError } from '../middleware/errorHandler';
 import { emitRestaurantEvent, emitSessionEvent } from '../services/socket.service';
-import { OrderStatus, TableSessionStatus } from '../types/db';
+import { OrderStatus, PaymentMethod, TableSessionStatus } from '../types/db';
 import { generateOrderCode, normalizePhone } from '../utils/slug';
 
 const router = Router();
@@ -19,6 +19,10 @@ const placeOrderSchema = z.object({
       message: 'Please enter a valid 10-digit WhatsApp number',
     }),
   notes: z.string().trim().max(300).optional(),
+  paymentMethod: z
+    .enum([PaymentMethod.ONLINE, PaymentMethod.COUNTER, PaymentMethod.CASH])
+    .optional()
+    .default(PaymentMethod.ONLINE),
   items: z
     .array(
       z.object({
@@ -72,7 +76,9 @@ router.get(
 
     const { data: openSession } = await supabase
       .from('table_sessions')
-      .select('id, customer_name, customer_phone, payment_status, whatsapp_sent_at, created_at')
+      .select(
+        'id, customer_name, customer_phone, payment_status, payment_method, whatsapp_sent_at, created_at'
+      )
       .eq('restaurant_id', restaurant.id)
       .eq('table_id', table.id)
       .eq('status', TableSessionStatus.OPEN)
@@ -116,6 +122,7 @@ router.get(
             customerName: openSession.customer_name,
             customerPhone: openSession.customer_phone,
             paymentStatus: openSession.payment_status,
+            paymentMethod: openSession.payment_method,
             whatsappSentAt: openSession.whatsapp_sent_at,
           }
         : null,
@@ -203,6 +210,7 @@ router.post(
           table_id: table.id,
           customer_name: body.customerName,
           customer_phone: normalizedPhone,
+          payment_method: body.paymentMethod,
           status: TableSessionStatus.OPEN,
         })
         .select('id')
@@ -220,6 +228,7 @@ router.post(
           withUpdatedAt({
             customer_name: body.customerName,
             customer_phone: normalizedPhone,
+            payment_method: body.paymentMethod,
             whatsapp_scheduled_at: null,
           })
         )
@@ -294,7 +303,7 @@ router.get(
     const { data: session, error } = await supabase
       .from('table_sessions')
       .select(
-        'id, restaurant_id, table_id, customer_name, customer_phone, status, payment_status, whatsapp_scheduled_at, whatsapp_sent_at, paid_at, created_at, restaurants(name, currency, payment_qr_url, upi_id), restaurant_tables(table_number, label)'
+        'id, restaurant_id, table_id, customer_name, customer_phone, status, payment_status, payment_method, whatsapp_scheduled_at, whatsapp_sent_at, paid_at, created_at, restaurants(name, currency, payment_qr_url, upi_id), restaurant_tables(table_number, label)'
       )
       .eq('id', req.params.sessionId)
       .maybeSingle();
@@ -328,6 +337,7 @@ router.get(
         customerPhone: session.customer_phone,
         status: session.status,
         paymentStatus: session.payment_status,
+        paymentMethod: session.payment_method,
         whatsappScheduledAt: session.whatsapp_scheduled_at,
         whatsappSentAt: session.whatsapp_sent_at,
         paidAt: session.paid_at,

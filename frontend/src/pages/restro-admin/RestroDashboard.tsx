@@ -149,11 +149,31 @@ export function RestroDashboard() {
                             {session.tableLabel}
                           </h3>
                           <PaymentStatusBadge status={session.paymentStatus} />
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              session.paymentMethod === 'ONLINE'
+                                ? 'bg-blue-100 text-blue-800'
+                                : session.paymentMethod === 'CASH'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-slate-200 text-slate-800'
+                            }`}
+                          >
+                            {session.paymentMethod === 'COUNTER'
+                              ? 'Counter Pay'
+                              : session.paymentMethod === 'CASH'
+                                ? 'Cash'
+                                : 'Online QR'}
+                          </span>
                         </div>
                         <p className="text-xs text-slate-600">
                           {session.customerName} • +{session.customerPhone}
                         </p>
-                        {session.whatsappSentAt ? (
+                        {session.paymentMethod !== 'ONLINE' ? (
+                          <p className="mt-1 text-xs font-medium text-slate-500">
+                            Customer chose{' '}
+                            {session.paymentMethod === 'CASH' ? 'Cash' : 'Pay at Counter'} (auto-WhatsApp QR off)
+                          </p>
+                        ) : session.whatsappSentAt ? (
                           <p className="mt-1 text-xs font-medium text-emerald-700">
                             WhatsApp QR sent at{' '}
                             {new Date(session.whatsappSentAt).toLocaleTimeString([], {

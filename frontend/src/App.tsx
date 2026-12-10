@@ -4,6 +4,7 @@ import { AuthProvider, getHomePathForRole, useAuth } from './context/AuthContext
 import { CustomerMenuPage } from './pages/customer/CustomerMenuPage';
 import { KitchenDisplayPage } from './pages/kitchen/KitchenDisplayPage';
 import { LoginPage } from './pages/LoginPage';
+import { RestroAnalyticsPage } from './pages/restro-admin/RestroAnalyticsPage';
 import { RestroDashboard } from './pages/restro-admin/RestroDashboard';
 import { RestroMenuPage } from './pages/restro-admin/RestroMenuPage';
 import { RestroSettingsPage } from './pages/restro-admin/RestroSettingsPage';
@@ -46,6 +47,14 @@ export function App() {
             element={
               <ProtectedRoute allowedRoles={['RESTRO_ADMIN']}>
                 <RestroDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/restro/analytics"
+            element={
+              <ProtectedRoute allowedRoles={['RESTRO_ADMIN']}>
+                <RestroAnalyticsPage />
               </ProtectedRoute>
             }
           />

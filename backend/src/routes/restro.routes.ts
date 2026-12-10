@@ -14,7 +14,7 @@ import {
   emitSessionEvent,
 } from '../services/socket.service';
 import { sendPaymentWhatsAppForSession } from '../services/whatsapp.service';
-import { OrderStatus, PaymentStatus, Role, TableSessionStatus } from '../types/db';
+import { OrderStatus, PaymentMethod, PaymentStatus, Role, TableSessionStatus } from '../types/db';
 
 const router = Router();
 
@@ -750,7 +750,7 @@ router.get(
       supabase
         .from('table_sessions')
         .select(
-          'id, table_id, customer_name, customer_phone, status, payment_status, whatsapp_scheduled_at, whatsapp_sent_at, paid_at, created_at, restaurant_tables(table_number, label), orders(id, order_code, status, notes, subtotal, tax_amount, total_amount, created_at, completed_at, users!orders_served_by_id_fkey(id, name), order_items(id, item_name, unit_price, quantity, is_veg))'
+          'id, table_id, customer_name, customer_phone, status, payment_status, payment_method, whatsapp_scheduled_at, whatsapp_sent_at, paid_at, created_at, restaurant_tables(table_number, label), orders(id, order_code, status, notes, subtotal, tax_amount, total_amount, created_at, completed_at, users!orders_served_by_id_fkey(id, name), order_items(id, item_name, unit_price, quantity, is_veg))'
         )
         .eq('restaurant_id', restaurantId)
         .order('created_at', { ascending: false })
@@ -818,6 +818,7 @@ router.get(
         customerPhone: s.customer_phone,
         status: s.status,
         paymentStatus: s.payment_status,
+        paymentMethod: s.payment_method,
         whatsappScheduledAt: s.whatsapp_scheduled_at,
         whatsappSentAt: s.whatsapp_sent_at,
         paidAt: s.paid_at,
@@ -946,6 +947,164 @@ router.patch(
     });
 
     res.json({ order: updated });
+  })
+);
+
+const analyticsQuerySchema = z.object({
+  from: z.string().optional(),
+  to: z.string().optional(),
+  paymentMethod: z
+    .enum(['ALL', PaymentMethod.ONLINE, PaymentMethod.CASH, PaymentMethod.COUNTER])
+    .optional()
+    .default('ALL'),
+  paymentStatus: z
+    .enum(['ALL', PaymentStatus.PAID, PaymentStatus.UNPAID])
+    .optional()
+    .default('ALL'),
+});
+
+router.get(
+  '/analytics',
+  asyncHandler(async (req, res) => {
+    const restaurantId = req.user!.restaurantId!;
+    const query = analyticsQuerySchema.parse(req.query);
+
+    let dbQuery = supabase
+      .from('table_sessions')
+      .select(
+        'id, table_id, customer_name, customer_phone, status, payment_status, payment_method, paid_at, created_at, restaurant_tables(table_number, label), orders(id, status, total_amount)'
+      )
+      .eq('restaurant_id', restaurantId)
+      .order('created_at', { ascending: false })
+      .limit(1000);
+
+    if (query.from) {
+      const startIso = query.from.includes('T') ? query.from : `${query.from}T00:00:00.000Z`;
+      dbQuery = dbQuery.gte('created_at', startIso);
+    }
+    if (query.to) {
+      const endIso = query.to.includes('T') ? query.to : `${query.to}T23:59:59.999Z`;
+      dbQuery = dbQuery.lte('created_at', endIso);
+    }
+    if (query.paymentStatus !== 'ALL') {
+      dbQuery = dbQuery.eq('payment_status', query.paymentStatus);
+    }
+
+    const { data: sessions, error } = await dbQuery;
+    if (error) {
+      throw new HttpError(500, `Failed loading analytics: ${error.message}`);
+    }
+
+    const emptyBucket = () => ({
+      amount: 0,
+      paidAmount: 0,
+      unpaidAmount: 0,
+      sessionCount: 0,
+      orderCount: 0,
+    });
+
+    const breakdown: Record<PaymentMethod, ReturnType<typeof emptyBucket>> = {
+      ONLINE: emptyBucket(),
+      CASH: emptyBucket(),
+      COUNTER: emptyBucket(),
+    };
+
+    const dailyMap = new Map<
+      string,
+      { date: string; online: number; cash: number; counter: number; total: number; sessions: number }
+    >();
+
+    const allTransactions = (sessions || []).map((s) => {
+      const table = Array.isArray(s.restaurant_tables)
+        ? s.restaurant_tables[0]
+        : s.restaurant_tables;
+      const validOrders = ((s.orders || []) as Array<{ id: string; status: string; total_amount: number }>).filter(
+        (o) => o.status !== OrderStatus.CANCELLED
+      );
+      const totalAmount = Number(
+        validOrders.reduce((acc, o) => acc + Number(o.total_amount || 0), 0).toFixed(2)
+      );
+      const method = (s.payment_method as PaymentMethod) || PaymentMethod.ONLINE;
+      const isPaid = s.payment_status === PaymentStatus.PAID;
+
+      const bucket = breakdown[method];
+      bucket.amount = Number((bucket.amount + totalAmount).toFixed(2));
+      if (isPaid) {
+        bucket.paidAmount = Number((bucket.paidAmount + totalAmount).toFixed(2));
+      } else {
+        bucket.unpaidAmount = Number((bucket.unpaidAmount + totalAmount).toFixed(2));
+      }
+      bucket.sessionCount += 1;
+      bucket.orderCount += validOrders.length;
+
+      const dateKey = s.created_at.slice(0, 10);
+      const dayEntry = dailyMap.get(dateKey) ?? {
+        date: dateKey,
+        online: 0,
+        cash: 0,
+        counter: 0,
+        total: 0,
+        sessions: 0,
+      };
+      if (method === PaymentMethod.ONLINE) dayEntry.online = Number((dayEntry.online + totalAmount).toFixed(2));
+      if (method === PaymentMethod.CASH) dayEntry.cash = Number((dayEntry.cash + totalAmount).toFixed(2));
+      if (method === PaymentMethod.COUNTER) dayEntry.counter = Number((dayEntry.counter + totalAmount).toFixed(2));
+      dayEntry.total = Number((dayEntry.total + totalAmount).toFixed(2));
+      dayEntry.sessions += 1;
+      dailyMap.set(dateKey, dayEntry);
+
+      return {
+        id: s.id,
+        tableLabel: table?.label || `Table ${table?.table_number ?? ''}`,
+        customerName: s.customer_name,
+        customerPhone: s.customer_phone,
+        paymentMethod: method,
+        paymentStatus: s.payment_status as PaymentStatus,
+        status: s.status as TableSessionStatus,
+        orderCount: validOrders.length,
+        totalAmount,
+        createdAt: s.created_at,
+        paidAt: s.paid_at,
+      };
+    });
+
+    const transactions =
+      query.paymentMethod === 'ALL'
+        ? allTransactions
+        : allTransactions.filter((t) => t.paymentMethod === query.paymentMethod);
+
+    const totalRevenue = Number(
+      (breakdown.ONLINE.amount + breakdown.CASH.amount + breakdown.COUNTER.amount).toFixed(2)
+    );
+    const paidRevenue = Number(
+      (
+        breakdown.ONLINE.paidAmount +
+        breakdown.CASH.paidAmount +
+        breakdown.COUNTER.paidAmount
+      ).toFixed(2)
+    );
+    const unpaidRevenue = Number((totalRevenue - paidRevenue).toFixed(2));
+    const filteredRevenue = Number(
+      transactions.reduce((acc, t) => acc + t.totalAmount, 0).toFixed(2)
+    );
+
+    const daily = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+
+    res.json({
+      summary: {
+        totalRevenue,
+        paidRevenue,
+        unpaidRevenue,
+        filteredRevenue,
+        totalSessions: allTransactions.length,
+        filteredSessions: transactions.length,
+        totalOrders:
+          breakdown.ONLINE.orderCount + breakdown.CASH.orderCount + breakdown.COUNTER.orderCount,
+      },
+      breakdown,
+      daily,
+      transactions,
+    });
   })
 );
 

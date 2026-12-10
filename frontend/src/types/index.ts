@@ -4,6 +4,7 @@ export type OrderStatus = 'PENDING' | 'PROCESSING' | 'READY' | 'COMPLETED' | 'CA
 
 export type TableSessionStatus = 'OPEN' | 'CLOSED';
 export type PaymentStatus = 'UNPAID' | 'PAID';
+export type PaymentMethod = 'ONLINE' | 'COUNTER' | 'CASH';
 
 export interface User {
   id: string;
@@ -132,6 +133,7 @@ export interface TableSession {
   customerPhone: string;
   status: TableSessionStatus;
   paymentStatus: PaymentStatus;
+  paymentMethod: PaymentMethod;
   whatsappScheduledAt: string | null;
   whatsappSentAt: string | null;
   paidAt: string | null;
