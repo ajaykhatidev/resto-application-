@@ -11,7 +11,7 @@ import { RestroStaffPage } from './pages/restro-admin/RestroStaffPage';
 import { RestroTablesPage } from './pages/restro-admin/RestroTablesPage';
 import { SuperAdminDashboard } from './pages/super-admin/SuperAdminDashboard';
 import { WaiterPage } from './pages/waiter/WaiterPage';
-
+//
 function RootRedirect() {
   const { user, isLoading } = useAuth();
   if (isLoading) return null;
