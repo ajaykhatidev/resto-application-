@@ -79,6 +79,11 @@ export interface MenuCategoryRow {
   updated_at: string;
 }
 
+export interface MenuVariant {
+  label: string;
+  price: number;
+}
+
 export interface MenuItemRow {
   id: string;
   restaurant_id: string;
@@ -86,6 +91,7 @@ export interface MenuItemRow {
   name: string;
   description: string | null;
   price: number;
+  variants: MenuVariant[];
   is_veg: boolean;
   image_url: string | null;
   is_available_today: boolean;
@@ -138,6 +144,7 @@ export interface OrderItemRow {
   order_id: string;
   menu_item_id: string | null;
   item_name: string;
+  variant_label: string | null;
   unit_price: number;
   quantity: number;
   is_veg: boolean;

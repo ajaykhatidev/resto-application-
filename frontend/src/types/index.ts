@@ -83,12 +83,18 @@ export interface MenuCategory {
   isActive?: boolean;
 }
 
+export interface MenuVariant {
+  label: string;
+  price: number;
+}
+
 export interface MenuItem {
   id: string;
   categoryId: string;
   name: string;
   description: string | null;
   price: number;
+  variants?: MenuVariant[];
   isVeg: boolean;
   imageUrl: string | null;
   isAvailableToday: boolean;
@@ -120,8 +126,16 @@ export interface Order {
   processingAt?: string | null;
   readyAt?: string | null;
   completedAt?: string | null;
+  preparedBy?: { id: string; name: string } | null;
   servedBy?: { id: string; name: string } | null;
   items: OrderItem[];
+}
+
+export interface StaffOption {
+  id: string;
+  name: string;
+  email: string;
+  isActive: boolean;
 }
 
 export interface TableSession {

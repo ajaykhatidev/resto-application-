@@ -1,6 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Pencil, Plus, Search, Trash2, UtensilsCrossed } from 'lucide-react';
+import { toast } from 'sonner';
 import { AppShell } from '../../components/AppShell';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { PageLoader } from '../../components/Loader';
+import { VegIndicator } from '../../components/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { apiRequest, getAssetUrl } from '../../lib/api';
 import { MenuCategory, MenuItem } from '../../types';
@@ -11,20 +16,12 @@ export function RestroMenuPage() {
 
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [items, setItems] = useState<MenuItem[]>([]);
+  const [search, setSearch] = useState('');
+  const [dietFilter, setDietFilter] = useState<'ALL' | 'VEG' | 'NON_VEG'>('ALL');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-
-  const [newCategoryName, setNewCategoryName] = useState('');
-  const [itemForm, setItemForm] = useState({
-    categoryId: '',
-    name: '',
-    description: '',
-    price: '',
-    isVeg: true,
-    isAvailableToday: true,
-  });
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [savingItem, setSavingItem] = useState(false);
+  const [itemToDelete, setItemToDelete] = useState<MenuItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadMenu = async () => {
     try {
@@ -33,9 +30,6 @@ export function RestroMenuPage() {
       );
       setCategories(data.categories);
       setItems(data.items);
-      if (!itemForm.categoryId && data.categories.length > 0) {
-        setItemForm((prev) => ({ ...prev, categoryId: data.categories[0].id }));
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed loading menu');
     } finally {
@@ -46,70 +40,6 @@ export function RestroMenuPage() {
   useEffect(() => {
     void loadMenu();
   }, []);
-
-  const handleAddCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newCategoryName.trim()) return;
-    setError('');
-    try {
-      await apiRequest('/restro/menu/categories', {
-        method: 'POST',
-        body: JSON.stringify({ name: newCategoryName.trim() }),
-      });
-      setNewCategoryName('');
-      await loadMenu();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed creating category');
-    }
-  };
-
-  const handleDeleteCategory = async (id: string) => {
-    setError('');
-    try {
-      await apiRequest(`/restro/menu/categories/${id}`, { method: 'DELETE' });
-      await loadMenu();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed deleting category');
-    }
-  };
-
-  const handleCreateItem = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setSavingItem(true);
-    try {
-      const formData = new FormData();
-      formData.append('categoryId', itemForm.categoryId);
-      formData.append('name', itemForm.name);
-      formData.append('description', itemForm.description);
-      formData.append('price', itemForm.price);
-      formData.append('isVeg', String(itemForm.isVeg));
-      formData.append('isAvailableToday', String(itemForm.isAvailableToday));
-      if (imageFile) {
-        formData.append('image', imageFile);
-      }
-
-      await apiRequest('/restro/menu/items', {
-        method: 'POST',
-        body: formData,
-      });
-
-      setItemForm((prev) => ({
-        ...prev,
-        name: '',
-        description: '',
-        price: '',
-        isVeg: true,
-        isAvailableToday: true,
-      }));
-      setImageFile(null);
-      await loadMenu();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed adding menu item');
-    } finally {
-      setSavingItem(false);
-    }
-  };
 
   const toggleAvailability = async (item: MenuItem) => {
     setError('');
@@ -128,258 +58,239 @@ export function RestroMenuPage() {
     }
   };
 
-  const deleteItem = async (id: string) => {
+  const confirmDeleteItem = async () => {
+    if (!itemToDelete) return;
+    setDeleting(true);
     setError('');
     try {
-      await apiRequest(`/restro/menu/items/${id}`, { method: 'DELETE' });
+      await apiRequest(`/restro/menu/items/${itemToDelete.id}`, { method: 'DELETE' });
+      toast.success(`"${itemToDelete.name}" deleted from menu`);
+      setItemToDelete(null);
       await loadMenu();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed deleting item');
+      const msg = err instanceof Error ? err.message : 'Failed deleting item';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setDeleting(false);
     }
   };
 
+  const normalizedSearch = search.trim().toLowerCase();
+
   return (
     <AppShell
-      title="Menu & Daily Availability"
-      subtitle="Add categories and dishes, and toggle what is available or sold out today"
+      title="Menu & Availability"
+      subtitle="View all dishes, toggle today's stock, or edit prices and portions"
     >
       {error && (
-        <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+        <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
           {error}
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-1">
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="mb-3 text-base font-bold text-slate-900">Menu Categories</h2>
-            <form onSubmit={handleAddCategory} className="mb-4 flex gap-2">
-              <input
-                value={newCategoryName}
-                onChange={(e) => setNewCategoryName(e.target.value)}
-                placeholder="e.g. Starters, Main Course"
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-              <button
-                type="submit"
-                className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-              >
-                Add
-              </button>
-            </form>
-
-            <div className="space-y-2">
-              {categories.map((cat) => (
-                <div
-                  key={cat.id}
-                  className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm"
-                >
-                  <span className="font-medium text-slate-800">{cat.name}</span>
-                  <button
-                    onClick={() => handleDeleteCategory(cat.id)}
-                    className="text-slate-400 hover:text-rose-600"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              ))}
-              {categories.length === 0 && (
-                <p className="text-xs text-slate-400">Create a category first to add items.</p>
-              )}
-            </div>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative w-64">
+            <Search className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search dishes..."
+              className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-10 pr-3.5 text-sm focus:border-orange-500 focus:outline-none"
+            />
           </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-slate-900">
-              <Plus className="h-4 w-4 text-orange-600" />
-              Add Menu Dish
-            </h2>
-            <form onSubmit={handleCreateItem} className="space-y-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Category *</label>
-                <select
-                  required
-                  value={itemForm.categoryId}
-                  onChange={(e) => setItemForm({ ...itemForm, categoryId: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  <option value="">Select category</option>
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Dish Name *</label>
-                <input
-                  required
-                  value={itemForm.name}
-                  onChange={(e) => setItemForm({ ...itemForm, name: e.target.value })}
-                  placeholder="Paneer Butter Masala"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Price ({currency}) *
-                </label>
-                <input
-                  required
-                  type="number"
-                  min={0}
-                  step="0.5"
-                  value={itemForm.price}
-                  onChange={(e) => setItemForm({ ...itemForm, price: e.target.value })}
-                  placeholder="240"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Description</label>
-                <textarea
-                  rows={2}
-                  value={itemForm.description}
-                  onChange={(e) => setItemForm({ ...itemForm, description: e.target.value })}
-                  placeholder="Rich tomato gravy with soft cottage cheese"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Dish Image</label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => setImageFile(e.target.files?.[0] ?? null)}
-                  className="w-full text-xs text-slate-600"
-                />
-              </div>
-
-              <div className="flex items-center gap-4 pt-1 text-xs font-medium text-slate-700">
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={itemForm.isVeg}
-                    onChange={(e) => setItemForm({ ...itemForm, isVeg: e.target.checked })}
-                  />
-                  Veg Item
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={itemForm.isAvailableToday}
-                    onChange={(e) =>
-                      setItemForm({ ...itemForm, isAvailableToday: e.target.checked })
-                    }
-                  />
-                  Available Today
-                </label>
-              </div>
-
-              <button
-                type="submit"
-                disabled={savingItem || categories.length === 0}
-                className="w-full rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-60"
-              >
-                {savingItem ? 'Saving...' : 'Add Dish'}
-              </button>
-            </form>
+          <div className="flex rounded-xl border border-slate-200 bg-white p-1">
+            <button
+              type="button"
+              onClick={() => setDietFilter('ALL')}
+              className={`rounded-lg px-3 py-1 text-xs font-bold ${
+                dietFilter === 'ALL' ? 'bg-slate-900 text-white' : 'text-slate-600'
+              }`}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              onClick={() => setDietFilter('VEG')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-bold ${
+                dietFilter === 'VEG' ? 'bg-emerald-600 text-white' : 'text-slate-600'
+              }`}
+            >
+              <VegIndicator isVeg={true} />
+              Veg
+            </button>
+            <button
+              type="button"
+              onClick={() => setDietFilter('NON_VEG')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-bold ${
+                dietFilter === 'NON_VEG' ? 'bg-rose-600 text-white' : 'text-slate-600'
+              }`}
+            >
+              <VegIndicator isVeg={false} />
+              Non-Veg
+            </button>
           </div>
         </div>
 
-        <div className="space-y-4 lg:col-span-2">
-          {loading ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-              Loading menu...
-            </div>
-          ) : categories.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
-              Add categories and dishes on the left to build your digital QR menu.
-            </div>
-          ) : (
-            categories.map((cat) => {
-              const catItems = items.filter((i) => i.categoryId === cat.id);
-              return (
-                <div
-                  key={cat.id}
-                  className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
-                >
-                  <h3 className="mb-3 border-b border-slate-100 pb-2 text-base font-bold text-slate-900">
-                    {cat.name} ({catItems.length})
-                  </h3>
+        <Link
+          to="/restro/menu/create"
+          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-600 to-amber-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:from-orange-700 hover:to-amber-600"
+        >
+          <Plus className="h-4 w-4" />
+          Create Menu / Add Dish
+        </Link>
+      </div>
 
-                  {catItems.length === 0 ? (
-                    <p className="text-xs text-slate-400">No items in this category yet.</p>
-                  ) : (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {catItems.map((item) => {
-                        const imgUrl = getAssetUrl(item.imageUrl);
-                        return (
-                          <div
-                            key={item.id}
-                            className={`flex gap-3 rounded-xl border p-3 ${
-                              item.isAvailableToday
-                                ? 'border-slate-200 bg-white'
-                                : 'border-slate-200 bg-slate-100 opacity-75'
-                            }`}
-                          >
-                            {imgUrl && (
-                              <img
-                                src={imgUrl}
-                                alt={item.name}
-                                className="h-16 w-16 shrink-0 rounded-lg object-cover"
-                              />
-                            )}
-                            <div className="flex flex-1 flex-col justify-between">
-                              <div>
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="flex items-center gap-1.5">
-                                    <span
-                                      className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                                        item.isVeg ? 'bg-emerald-600' : 'bg-rose-600'
-                                      }`}
-                                    />
-                                    <span className="font-semibold text-slate-900">
-                                      {item.name}
-                                    </span>
-                                  </div>
+      {loading ? (
+        <PageLoader label="Loading menu..." />
+      ) : categories.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
+          <UtensilsCrossed className="mx-auto mb-3 h-10 w-10 text-slate-300" />
+          <p className="text-sm font-semibold text-slate-600">
+            No menu categories or dishes created yet.
+          </p>
+          <Link
+            to="/restro/menu/create"
+            className="mt-4 inline-flex items-center gap-2 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700"
+          >
+            <Plus className="h-4 w-4" />
+            Create Your Menu
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {categories.map((cat) => {
+            const catItems = items.filter(
+              (i) =>
+                i.categoryId === cat.id &&
+                (dietFilter === 'ALL' ||
+                  (dietFilter === 'VEG' && i.isVeg) ||
+                  (dietFilter === 'NON_VEG' && !i.isVeg)) &&
+                (!normalizedSearch || i.name.toLowerCase().includes(normalizedSearch))
+            );
+            if ((normalizedSearch || dietFilter !== 'ALL') && catItems.length === 0) return null;
+
+            return (
+              <div
+                key={cat.id}
+                className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs"
+              >
+                <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <h3 className="text-base font-extrabold text-slate-900">{cat.name}</h3>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600">
+                    {catItems.length} item(s)
+                  </span>
+                </div>
+
+                {catItems.length === 0 ? (
+                  <p className="text-xs text-slate-400">No items in this category yet.</p>
+                ) : (
+                  <div className="grid gap-3.5 md:grid-cols-2 lg:grid-cols-3">
+                    {catItems.map((item) => {
+                      const imgUrl = getAssetUrl(item.imageUrl);
+                      const variants = item.variants || [];
+                      return (
+                        <div
+                          key={item.id}
+                          className={`flex gap-3.5 rounded-2xl border p-4 transition ${
+                            item.isAvailableToday
+                              ? 'border-slate-200 bg-white hover:shadow-xs'
+                              : 'border-slate-200 bg-stone-100/80 opacity-75'
+                          }`}
+                        >
+                          {imgUrl && (
+                            <img
+                              src={imgUrl}
+                              alt={item.name}
+                              className="h-20 w-20 shrink-0 rounded-xl object-cover shadow-2xs"
+                            />
+                          )}
+                          <div className="flex flex-1 flex-col justify-between">
+                            <div>
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  <VegIndicator isVeg={item.isVeg} />
+                                  <span className="text-sm font-bold text-slate-900">
+                                    {item.name}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <Link
+                                    to={`/restro/menu/${item.id}/edit`}
+                                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                    title="Edit dish"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </Link>
                                   <button
-                                    onClick={() => deleteItem(item.id)}
-                                    className="text-slate-400 hover:text-rose-600"
+                                    onClick={() => setItemToDelete(item)}
+                                    className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                    title="Delete dish"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>
                                 </div>
-                                <div className="text-xs font-bold text-slate-700">
-                                  {currency} {item.price.toFixed(2)}
-                                </div>
                               </div>
 
-                              <div className="mt-2 flex items-center justify-between">
-                                <button
-                                  onClick={() => toggleAvailability(item)}
-                                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
-                                    item.isAvailableToday
-                                      ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                                      : 'bg-rose-100 text-rose-800 hover:bg-rose-200'
+                              {variants.length > 0 ? (
+                                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                  {variants.map((v) => (
+                                    <span
+                                      key={v.label}
+                                      className="rounded-lg bg-stone-100 px-2 py-0.5 text-[11px] font-bold text-slate-800"
+                                    >
+                                      {v.label}: {currency} {v.price.toFixed(0)}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="mt-1 text-sm font-extrabold text-slate-900">
+                                  {currency} {item.price.toFixed(2)}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="mt-3 flex items-center justify-between">
+                              <button
+                                onClick={() => toggleAvailability(item)}
+                                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                                  item.isAvailableToday
+                                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100'
+                                    : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100'
+                                }`}
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    item.isAvailableToday ? 'bg-emerald-500' : 'bg-rose-500'
                                   }`}
-                                >
-                                  {item.isAvailableToday ? 'Available Today' : 'Unavailable Today'}
-                                </button>
-                              </div>
+                                />
+                                {item.isAvailableToday ? 'Available Today' : 'Sold Out Today'}
+                              </button>
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
-      </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(itemToDelete)}
+        onOpenChange={(open) => {
+          if (!open) setItemToDelete(null);
+        }}
+        title={`Delete "${itemToDelete?.name || 'Dish'}"?`}
+        description="This dish will be removed from your menu and customers won't be able to order it."
+        confirmLabel="Yes, Delete Dish"
+        loading={deleting}
+        onConfirm={confirmDeleteItem}
+      />
     </AppShell>
   );
 }

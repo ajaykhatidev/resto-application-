@@ -57,11 +57,25 @@ const createCategorySchema = z.object({
   sortOrder: z.coerce.number().int().optional().default(0),
 });
 
+const menuVariantSchema = z.object({
+  label: z.string().trim().min(1).max(40),
+  price: z.coerce.number().min(0),
+});
+
+const variantsFieldSchema = z.preprocess((v) => {
+  if (typeof v === 'string') {
+    const trimmed = v.trim();
+    return trimmed ? JSON.parse(trimmed) : [];
+  }
+  return v;
+}, z.array(menuVariantSchema).max(10));
+
 const createMenuItemSchema = z.object({
   categoryId: z.string().uuid(),
   name: z.string().trim().min(1).max(120),
   description: z.string().max(300).optional(),
-  price: z.coerce.number().min(0),
+  price: z.coerce.number().min(0).optional().default(0),
+  variants: variantsFieldSchema.optional().default([]),
   isVeg: z.preprocess(
     (v) => (v === 'true' ? true : v === 'false' ? false : v),
     z.boolean().default(true)
@@ -73,6 +87,16 @@ const createMenuItemSchema = z.object({
 });
 
 const updateMenuItemSchema = createMenuItemSchema.partial();
+
+function normalizeVariants(raw: unknown): Array<{ label: string; price: number }> {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((v) => ({
+      label: String((v as { label?: unknown }).label || '').trim(),
+      price: Number((v as { price?: unknown }).price ?? 0),
+    }))
+    .filter((v) => v.label.length > 0 && Number.isFinite(v.price) && v.price >= 0);
+}
 
 const toggleAvailabilitySchema = z.object({
   isAvailableToday: z.boolean(),
@@ -246,6 +270,107 @@ router.post(
     }
 
     res.status(201).json({
+      staff: {
+        id: data.id,
+        name: data.name,
+        email: data.email,
+        role: data.role,
+        isActive: data.is_active,
+        createdAt: data.created_at,
+      },
+    });
+  })
+);
+
+const updateStaffSchema = z.object({
+  name: z.string().min(2).max(100),
+  email: z.string().email(),
+  role: z.enum([Role.KITCHEN, Role.WAITER]),
+  password: z.string().min(6).max(100).optional().or(z.literal('')),
+});
+
+router.get(
+  '/staff/:id',
+  asyncHandler(async (req, res) => {
+    const restaurantId = req.user!.restaurantId!;
+    const { data, error } = await supabase
+      .from('users')
+      .select('id, name, email, role, is_active, created_at')
+      .eq('id', req.params.id)
+      .eq('restaurant_id', restaurantId)
+      .in('role', [Role.KITCHEN, Role.WAITER])
+      .maybeSingle();
+
+    if (error || !data) {
+      throw new HttpError(404, 'Staff member not found');
+    }
+
+    res.json({
+      staff: {
+        id: data.id,
+        name: data.name,
+        email: data.email,
+        role: data.role,
+        isActive: data.is_active,
+        createdAt: data.created_at,
+      },
+    });
+  })
+);
+
+router.patch(
+  '/staff/:id',
+  asyncHandler(async (req, res) => {
+    const restaurantId = req.user!.restaurantId!;
+    const body = updateStaffSchema.parse(req.body);
+    const normalizedEmail = body.email.trim().toLowerCase();
+
+    const { data: existing, error: findErr } = await supabase
+      .from('users')
+      .select('id, email')
+      .eq('id', req.params.id)
+      .eq('restaurant_id', restaurantId)
+      .in('role', [Role.KITCHEN, Role.WAITER])
+      .maybeSingle();
+
+    if (findErr || !existing) {
+      throw new HttpError(404, 'Staff member not found');
+    }
+
+    if (normalizedEmail !== existing.email) {
+      const { data: emailOwner } = await supabase
+        .from('users')
+        .select('id')
+        .eq('email', normalizedEmail)
+        .maybeSingle();
+      if (emailOwner && emailOwner.id !== existing.id) {
+        throw new HttpError(409, 'Email is already registered to another user');
+      }
+    }
+
+    const updatePayload: Record<string, unknown> = {
+      name: body.name.trim(),
+      email: normalizedEmail,
+      role: body.role,
+    };
+
+    if (body.password && body.password.length >= 6) {
+      updatePayload.password_hash = await bcrypt.hash(body.password, 12);
+      updatePayload.refresh_token_hash = null;
+    }
+
+    const { data, error } = await supabase
+      .from('users')
+      .update(withUpdatedAt(updatePayload))
+      .eq('id', existing.id)
+      .select('id, name, email, role, is_active, created_at')
+      .single();
+
+    if (error || !data) {
+      throw new HttpError(500, `Failed updating staff member: ${error?.message}`);
+    }
+
+    res.json({
       staff: {
         id: data.id,
         name: data.name,
@@ -488,6 +613,41 @@ router.patch(
   })
 );
 
+router.delete(
+  '/tables/:id',
+  asyncHandler(async (req, res) => {
+    const restaurantId = req.user!.restaurantId!;
+
+    const { data: openSession } = await supabase
+      .from('table_sessions')
+      .select('id')
+      .eq('restaurant_id', restaurantId)
+      .eq('table_id', req.params.id)
+      .eq('status', TableSessionStatus.OPEN)
+      .limit(1)
+      .maybeSingle();
+
+    if (openSession) {
+      throw new HttpError(
+        400,
+        'Cannot remove a table with an active dining session. Mark it paid/closed first.'
+      );
+    }
+
+    const { error } = await supabase
+      .from('restaurant_tables')
+      .delete()
+      .eq('id', req.params.id)
+      .eq('restaurant_id', restaurantId);
+
+    if (error) {
+      throw new HttpError(400, `Failed removing table: ${error.message}`);
+    }
+
+    res.json({ message: 'Table removed' });
+  })
+);
+
 /* ---------------- MENU & DAILY AVAILABILITY ---------------- */
 
 router.get(
@@ -505,7 +665,7 @@ router.get(
       supabase
         .from('menu_items')
         .select(
-          'id, category_id, name, description, price, is_veg, image_url, is_available_today, is_active'
+          'id, category_id, name, description, price, variants, is_veg, image_url, is_available_today, is_active'
         )
         .eq('restaurant_id', restaurantId)
         .order('name', { ascending: true }),
@@ -524,11 +684,46 @@ router.get(
         name: i.name,
         description: i.description,
         price: Number(i.price),
+        variants: normalizeVariants(i.variants),
         isVeg: i.is_veg,
         imageUrl: i.image_url,
         isAvailableToday: i.is_available_today,
         isActive: i.is_active,
       })),
+    });
+  })
+);
+
+router.get(
+  '/menu/items/:id',
+  asyncHandler(async (req, res) => {
+    const restaurantId = req.user!.restaurantId!;
+    const { data: i, error } = await supabase
+      .from('menu_items')
+      .select(
+        'id, category_id, name, description, price, variants, is_veg, image_url, is_available_today, is_active'
+      )
+      .eq('id', req.params.id)
+      .eq('restaurant_id', restaurantId)
+      .maybeSingle();
+
+    if (error || !i) {
+      throw new HttpError(404, 'Menu item not found');
+    }
+
+    res.json({
+      item: {
+        id: i.id,
+        categoryId: i.category_id,
+        name: i.name,
+        description: i.description,
+        price: Number(i.price),
+        variants: normalizeVariants(i.variants),
+        isVeg: i.is_veg,
+        imageUrl: i.image_url,
+        isAvailableToday: i.is_available_today,
+        isActive: i.is_active,
+      },
     });
   })
 );
@@ -607,6 +802,11 @@ router.post(
     }
 
     const imageUrl = req.file ? `/uploads/menu/${req.file.filename}` : null;
+    const cleanVariants = normalizeVariants(body.variants);
+    const effectivePrice =
+      cleanVariants.length > 0
+        ? Math.min(...cleanVariants.map((v) => v.price))
+        : body.price;
 
     const { data, error } = await supabase
       .from('menu_items')
@@ -615,7 +815,8 @@ router.post(
         category_id: body.categoryId,
         name: body.name,
         description: body.description?.trim() || null,
-        price: body.price,
+        price: effectivePrice,
+        variants: cleanVariants,
         is_veg: body.isVeg,
         image_url: imageUrl,
         is_available_today: body.isAvailableToday,
@@ -637,6 +838,7 @@ router.post(
         name: data.name,
         description: data.description,
         price: Number(data.price),
+        variants: normalizeVariants(data.variants),
         isVeg: data.is_veg,
         imageUrl: data.image_url,
         isAvailableToday: data.is_available_today,
@@ -656,8 +858,19 @@ router.patch(
     const updatePayload: Record<string, unknown> = {};
     if (body.categoryId !== undefined) updatePayload.category_id = body.categoryId;
     if (body.name !== undefined) updatePayload.name = body.name;
-    if (body.description !== undefined) updatePayload.description = body.description;
-    if (body.price !== undefined) updatePayload.price = body.price;
+    if (body.description !== undefined)
+      updatePayload.description = body.description?.trim() || null;
+    if (body.variants !== undefined) {
+      const cleanVariants = normalizeVariants(body.variants);
+      updatePayload.variants = cleanVariants;
+      if (cleanVariants.length > 0) {
+        updatePayload.price = Math.min(...cleanVariants.map((v) => v.price));
+      } else if (body.price !== undefined) {
+        updatePayload.price = body.price;
+      }
+    } else if (body.price !== undefined) {
+      updatePayload.price = body.price;
+    }
     if (body.isVeg !== undefined) updatePayload.is_veg = body.isVeg;
     if (body.isAvailableToday !== undefined)
       updatePayload.is_available_today = body.isAvailableToday;
@@ -685,6 +898,7 @@ router.patch(
         name: data.name,
         description: data.description,
         price: Number(data.price),
+        variants: normalizeVariants(data.variants),
         isVeg: data.is_veg,
         imageUrl: data.image_url,
         isAvailableToday: data.is_available_today,

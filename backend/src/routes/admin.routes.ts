@@ -26,6 +26,18 @@ const toggleStatusSchema = z.object({
   isActive: z.boolean(),
 });
 
+const updateRestaurantSchema = z.object({
+  name: z.string().min(2).max(120),
+  address: z.string().max(300).nullable().optional(),
+  phone: z.string().max(30).nullable().optional(),
+  taxPercent: z.coerce.number().min(0).max(50),
+  paymentDelayMinutes: z.coerce.number().int().min(0).max(180),
+  adminId: z.string().uuid().optional(),
+  adminName: z.string().min(2).max(100).optional(),
+  adminEmail: z.string().email().optional(),
+  adminPassword: z.string().min(6).max(100).optional().or(z.literal('')),
+});
+
 const addAdminSchema = z.object({
   name: z.string().min(2).max(100),
   email: z.string().email(),
@@ -79,6 +91,57 @@ router.get(
     });
 
     res.json({ restaurants: formatted });
+  })
+);
+
+router.get(
+  '/restaurants/:id',
+  asyncHandler(async (req, res) => {
+    const { data: r, error } = await supabase
+      .from('restaurants')
+      .select(
+        'id, name, slug, address, phone, is_active, payment_delay_minutes, tax_percent, currency, created_at, users(id, name, email, role, is_active), restaurant_tables(id), orders(id)'
+      )
+      .eq('id', req.params.id)
+      .maybeSingle();
+
+    if (error || !r) {
+      throw new HttpError(404, 'Restaurant not found');
+    }
+
+    const users = (r.users || []) as Array<{
+      id: string;
+      name: string;
+      email: string;
+      role: string;
+      is_active: boolean;
+    }>;
+
+    res.json({
+      restaurant: {
+        id: r.id,
+        name: r.name,
+        slug: r.slug,
+        address: r.address,
+        phone: r.phone,
+        isActive: r.is_active,
+        paymentDelayMinutes: r.payment_delay_minutes,
+        taxPercent: Number(r.tax_percent),
+        currency: r.currency,
+        createdAt: r.created_at,
+        tableCount: (r.restaurant_tables || []).length,
+        orderCount: (r.orders || []).length,
+        staffCount: users.length,
+        admins: users
+          .filter((u) => u.role === Role.RESTRO_ADMIN)
+          .map((a) => ({
+            id: a.id,
+            name: a.name,
+            email: a.email,
+            isActive: a.is_active,
+          })),
+      },
+    });
   })
 );
 
@@ -160,6 +223,104 @@ router.post(
         currency: restaurant.currency,
       },
       admin: adminUser,
+    });
+  })
+);
+
+router.patch(
+  '/restaurants/:id',
+  asyncHandler(async (req, res) => {
+    const body = updateRestaurantSchema.parse(req.body);
+
+    const { data: existing, error: findErr } = await supabase
+      .from('restaurants')
+      .select('id')
+      .eq('id', req.params.id)
+      .maybeSingle();
+
+    if (findErr || !existing) {
+      throw new HttpError(404, 'Restaurant not found');
+    }
+
+    const { data: updated, error: updateErr } = await supabase
+      .from('restaurants')
+      .update(
+        withUpdatedAt({
+          name: body.name.trim(),
+          address: body.address?.trim() || null,
+          phone: body.phone?.trim() || null,
+          tax_percent: body.taxPercent,
+          payment_delay_minutes: body.paymentDelayMinutes,
+        })
+      )
+      .eq('id', existing.id)
+      .select('*')
+      .single();
+
+    if (updateErr || !updated) {
+      throw new HttpError(500, `Failed updating restaurant: ${updateErr?.message}`);
+    }
+
+    if (body.adminId && (body.adminName || body.adminEmail || body.adminPassword)) {
+      const { data: adminRow } = await supabase
+        .from('users')
+        .select('id, email')
+        .eq('id', body.adminId)
+        .eq('restaurant_id', existing.id)
+        .eq('role', Role.RESTRO_ADMIN)
+        .maybeSingle();
+
+      if (!adminRow) {
+        throw new HttpError(404, 'Restaurant admin account not found');
+      }
+
+      const adminUpdates: Record<string, unknown> = {};
+      if (body.adminName) {
+        adminUpdates.name = body.adminName.trim();
+      }
+      if (body.adminEmail) {
+        const normalizedEmail = body.adminEmail.trim().toLowerCase();
+        if (normalizedEmail !== adminRow.email) {
+          const { data: emailOwner } = await supabase
+            .from('users')
+            .select('id')
+            .eq('email', normalizedEmail)
+            .maybeSingle();
+          if (emailOwner && emailOwner.id !== adminRow.id) {
+            throw new HttpError(409, 'Another user already uses this email');
+          }
+          adminUpdates.email = normalizedEmail;
+        }
+      }
+      if (body.adminPassword && body.adminPassword.length >= 6) {
+        adminUpdates.password_hash = await bcrypt.hash(body.adminPassword, 12);
+        adminUpdates.refresh_token_hash = null;
+      }
+
+      if (Object.keys(adminUpdates).length > 0) {
+        const { error: adminErr } = await supabase
+          .from('users')
+          .update(withUpdatedAt(adminUpdates))
+          .eq('id', adminRow.id);
+
+        if (adminErr) {
+          throw new HttpError(500, `Failed updating admin: ${adminErr.message}`);
+        }
+      }
+    }
+
+    res.json({
+      restaurant: {
+        id: updated.id,
+        name: updated.name,
+        slug: updated.slug,
+        address: updated.address,
+        phone: updated.phone,
+        isActive: updated.is_active,
+        paymentDelayMinutes: updated.payment_delay_minutes,
+        taxPercent: Number(updated.tax_percent),
+        currency: updated.currency,
+      },
     });
   })
 );

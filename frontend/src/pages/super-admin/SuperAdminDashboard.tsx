@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { Building2, Plus, Power } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Building2, ClipboardList, Pencil, Plus, Power, QrCode, Users } from 'lucide-react';
 import { AppShell } from '../../components/AppShell';
+import { PageLoader } from '../../components/Loader';
 import { apiRequest } from '../../lib/api';
 import { RestaurantSummary } from '../../types';
 
@@ -8,19 +10,6 @@ export function SuperAdminDashboard() {
   const [restaurants, setRestaurants] = useState<RestaurantSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-
-  const [form, setForm] = useState({
-    name: '',
-    address: '',
-    phone: '',
-    taxPercent: '5',
-    paymentDelayMinutes: '5',
-    adminName: '',
-    adminEmail: '',
-    adminPassword: '',
-  });
-  const [creating, setCreating] = useState(false);
 
   const loadRestaurants = async () => {
     try {
@@ -37,45 +26,8 @@ export function SuperAdminDashboard() {
     void loadRestaurants();
   }, []);
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-    setCreating(true);
-    try {
-      await apiRequest('/admin/restaurants', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: form.name,
-          address: form.address || undefined,
-          phone: form.phone || undefined,
-          taxPercent: Number(form.taxPercent),
-          paymentDelayMinutes: Number(form.paymentDelayMinutes),
-          adminName: form.adminName,
-          adminEmail: form.adminEmail,
-          adminPassword: form.adminPassword,
-        }),
-      });
-      setSuccess(`Restaurant "${form.name}" & Restro Admin created successfully.`);
-      setForm({
-        name: '',
-        address: '',
-        phone: '',
-        taxPercent: '5',
-        paymentDelayMinutes: '5',
-        adminName: '',
-        adminEmail: '',
-        adminPassword: '',
-      });
-      await loadRestaurants();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed creating restaurant');
-    } finally {
-      setCreating(false);
-    }
-  };
-
   const toggleStatus = async (restaurant: RestaurantSummary) => {
+    setError('');
     try {
       await apiRequest(`/admin/restaurants/${restaurant.id}/status`, {
         method: 'PATCH',
@@ -88,207 +40,136 @@ export function SuperAdminDashboard() {
   };
 
   return (
-    <AppShell
-      title="Administrator Console"
-      subtitle="Create and manage restaurants along with their Restro Admin accounts"
-    >
+    <AppShell title="Restaurants">
       {error && (
-        <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+        <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
           {error}
         </div>
       )}
-      {success && (
-        <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-          {success}
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-extrabold text-slate-900">
+          Registered Restaurants ({restaurants.length})
+        </h2>
+        <Link
+          to="/super-admin/create"
+          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-600 to-amber-500 px-4 py-2 text-xs font-bold text-white shadow-sm hover:from-orange-700 hover:to-amber-600"
+        >
+          <Plus className="h-4 w-4" />
+          Create Restaurant
+        </Link>
+      </div>
+
+      {loading ? (
+        <PageLoader label="Loading restaurants..." />
+      ) : restaurants.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
+          <Building2 className="mx-auto mb-3 h-10 w-10 text-slate-300" />
+          <p className="text-sm font-semibold text-slate-600">No restaurants created yet.</p>
+          <Link
+            to="/super-admin/create"
+            className="mt-4 inline-flex items-center gap-2 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700"
+          >
+            <Plus className="h-4 w-4" />
+            Create First Restaurant
+          </Link>
         </div>
-      )}
-
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-1">
-          <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold text-slate-900">
-            <Plus className="h-5 w-5 text-orange-600" />
-            Create Restaurant
-          </h2>
-          <form onSubmit={handleCreate} className="space-y-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                Restaurant Name *
-              </label>
-              <input
-                required
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="Spice Villa"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Phone</label>
-                <input
-                  value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                  placeholder="9876543210"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Tax %</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={50}
-                  step="0.5"
-                  value={form.taxPercent}
-                  onChange={(e) => setForm({ ...form, taxPercent: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Address</label>
-              <input
-                value={form.address}
-                onChange={(e) => setForm({ ...form, address: e.target.value })}
-                placeholder="MG Road, Bengaluru"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                WhatsApp Payment Delay (minutes)
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={180}
-                value={form.paymentDelayMinutes}
-                onChange={(e) => setForm({ ...form, paymentDelayMinutes: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div className="border-t border-slate-100 pt-3">
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Restro Admin Account
-              </p>
-              <div className="space-y-3">
-                <input
-                  required
-                  value={form.adminName}
-                  onChange={(e) => setForm({ ...form, adminName: e.target.value })}
-                  placeholder="Admin Full Name *"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  required
-                  type="email"
-                  value={form.adminEmail}
-                  onChange={(e) => setForm({ ...form, adminEmail: e.target.value })}
-                  placeholder="admin@spicevilla.com *"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  required
-                  type="password"
-                  minLength={6}
-                  value={form.adminPassword}
-                  onChange={(e) => setForm({ ...form, adminPassword: e.target.value })}
-                  placeholder="Initial Password (min 6 chars) *"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={creating}
-              className="w-full rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-60"
+      ) : (
+        <div className="grid gap-5 md:grid-cols-2">
+          {restaurants.map((restro) => (
+            <div
+              key={restro.id}
+              className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-md"
             >
-              {creating ? 'Creating...' : 'Create Restaurant'}
-            </button>
-          </form>
-        </div>
-
-        <div className="space-y-4 lg:col-span-2">
-          <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
-            <Building2 className="h-5 w-5 text-orange-600" />
-            Registered Restaurants ({restaurants.length})
-          </h2>
-
-          {loading ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-              Loading restaurants...
-            </div>
-          ) : restaurants.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-              No restaurants yet. Create your first restaurant on the left.
-            </div>
-          ) : (
-            <div className="grid gap-4">
-              {restaurants.map((restro) => (
-                <div
-                  key={restro.id}
-                  className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-lg font-bold text-slate-900">{restro.name}</h3>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                            restro.isActive
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : 'bg-slate-200 text-slate-600'
-                          }`}
-                        >
-                          {restro.isActive ? 'Active' : 'Inactive'}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-500">
-                        Slug: <code className="rounded bg-slate-100 px-1">{restro.slug}</code>
-                        {restro.address ? ` • ${restro.address}` : ''}
-                      </p>
-                    </div>
-
-                    <button
-                      onClick={() => toggleStatus(restro)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                        restro.isActive
-                          ? 'border-rose-200 text-rose-700 hover:bg-rose-50'
-                          : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
-                      }`}
-                    >
-                      <Power className="h-3.5 w-3.5" />
-                      {restro.isActive ? 'Deactivate' : 'Activate'}
-                    </button>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-center gap-3.5">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-slate-900 to-slate-700 text-lg font-extrabold text-white">
+                    {restro.name.slice(0, 1).toUpperCase()}
                   </div>
-
-                  <div className="mt-4 grid grid-cols-3 gap-3 rounded-lg bg-slate-50 p-3 text-center">
-                    <div>
-                      <div className="text-lg font-bold text-slate-900">{restro.tableCount}</div>
-                      <div className="text-xs text-slate-500">Tables</div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-lg font-extrabold text-slate-900">{restro.name}</h3>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          restro.isActive
+                            ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                            : 'bg-slate-100 text-slate-600 ring-1 ring-slate-200'
+                        }`}
+                      >
+                        {restro.isActive ? 'Active' : 'Inactive'}
+                      </span>
                     </div>
-                    <div>
-                      <div className="text-lg font-bold text-slate-900">{restro.staffCount}</div>
-                      <div className="text-xs text-slate-500">Users</div>
-                    </div>
-                    <div>
-                      <div className="text-lg font-bold text-slate-900">{restro.orderCount}</div>
-                      <div className="text-xs text-slate-500">Total Orders</div>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 text-xs text-slate-600">
-                    <span className="font-semibold">Restro Admins:</span>{' '}
-                    {restro.admins.map((a) => `${a.name} (${a.email})`).join(', ') || 'None'}
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      <code className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
+                        /{restro.slug}
+                      </code>
+                      {restro.address ? ` • ${restro.address}` : ''}
+                    </p>
                   </div>
                 </div>
-              ))}
+
+                <div className="flex items-center gap-2">
+                  <Link
+                    to={`/super-admin/restaurants/${restro.id}/edit`}
+                    state={{ restaurant: restro }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit
+                  </Link>
+                  <button
+                    onClick={() => toggleStatus(restro)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                      restro.isActive
+                        ? 'border-rose-200 bg-rose-50/50 text-rose-700 hover:bg-rose-100'
+                        : 'border-emerald-200 bg-emerald-50/50 text-emerald-700 hover:bg-emerald-100'
+                    }`}
+                  >
+                    <Power className="h-3.5 w-3.5" />
+                    {restro.isActive ? 'Deactivate' : 'Activate'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-3 gap-3 rounded-xl bg-stone-50 p-3.5 text-center">
+                <div>
+                  <div className="flex items-center justify-center gap-1 text-lg font-extrabold text-slate-900">
+                    <QrCode className="h-4 w-4 text-slate-400" />
+                    {restro.tableCount}
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-500">Tables</div>
+                </div>
+                <div>
+                  <div className="flex items-center justify-center gap-1 text-lg font-extrabold text-slate-900">
+                    <Users className="h-4 w-4 text-slate-400" />
+                    {restro.staffCount}
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-500">Staff Users</div>
+                </div>
+                <div>
+                  <div className="flex items-center justify-center gap-1 text-lg font-extrabold text-slate-900">
+                    <ClipboardList className="h-4 w-4 text-slate-400" />
+                    {restro.orderCount}
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-500">Total Orders</div>
+                </div>
+              </div>
+
+              <div className="mt-3.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                <span className="font-bold text-slate-700">Admins:</span>
+                {restro.admins.map((a) => (
+                  <span
+                    key={a.id}
+                    className="rounded-lg bg-slate-100 px-2 py-0.5 font-medium text-slate-700"
+                  >
+                    {a.name} ({a.email})
+                  </span>
+                ))}
+              </div>
             </div>
-          )}
+          ))}
         </div>
-      </div>
+      )}
     </AppShell>
   );
 }

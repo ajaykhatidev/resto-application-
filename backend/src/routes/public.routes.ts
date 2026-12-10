@@ -27,6 +27,7 @@ const placeOrderSchema = z.object({
     .array(
       z.object({
         menuItemId: z.string().uuid(),
+        variantLabel: z.string().trim().max(40).optional(),
         quantity: z.number().int().min(1).max(50),
       })
     )
@@ -69,7 +70,9 @@ router.get(
 
     const { data: items } = await supabase
       .from('menu_items')
-      .select('id, category_id, name, description, price, is_veg, image_url, is_available_today')
+      .select(
+        'id, category_id, name, description, price, variants, is_veg, image_url, is_available_today'
+      )
       .eq('restaurant_id', restaurant.id)
       .eq('is_active', true)
       .order('name', { ascending: true });
@@ -112,6 +115,12 @@ router.get(
         name: i.name,
         description: i.description,
         price: Number(i.price),
+        variants: Array.isArray(i.variants)
+          ? (i.variants as Array<{ label: string; price: number }>).map((v) => ({
+              label: String(v.label),
+              price: Number(v.price),
+            }))
+          : [],
         isVeg: i.is_veg,
         imageUrl: i.image_url,
         isAvailableToday: i.is_available_today,
@@ -159,7 +168,7 @@ router.post(
     const requestedIds = Array.from(new Set(body.items.map((i) => i.menuItemId)));
     const { data: dbItems, error: itemsErr } = await supabase
       .from('menu_items')
-      .select('id, name, price, is_veg, is_active, is_available_today')
+      .select('id, name, price, variants, is_veg, is_active, is_available_today')
       .eq('restaurant_id', restaurant.id)
       .in('id', requestedIds);
 
@@ -175,11 +184,40 @@ router.post(
       if (!dbItem.is_active || !dbItem.is_available_today) {
         throw new HttpError(400, `"${dbItem.name}" is not available today`);
       }
-      const unitPrice = Number(dbItem.price);
+
+      const dbVariants = Array.isArray(dbItem.variants)
+        ? (dbItem.variants as Array<{ label: string; price: number }>).map((v) => ({
+            label: String(v.label),
+            price: Number(v.price),
+          }))
+        : [];
+
+      let unitPrice = Number(dbItem.price);
+      let itemName = dbItem.name;
+      let variantLabel: string | null = null;
+
+      if (dbVariants.length > 0) {
+        const matched = dbVariants.find(
+          (v) => v.label.toLowerCase() === (reqItem.variantLabel || '').toLowerCase()
+        );
+        if (!matched) {
+          throw new HttpError(
+            400,
+            `Please select a valid portion for "${dbItem.name}" (${dbVariants
+              .map((v) => v.label)
+              .join(', ')})`
+          );
+        }
+        unitPrice = matched.price;
+        variantLabel = matched.label;
+        itemName = `${dbItem.name} (${matched.label})`;
+      }
+
       subtotal += unitPrice * reqItem.quantity;
       return {
         menu_item_id: dbItem.id,
-        item_name: dbItem.name,
+        item_name: itemName,
+        variant_label: variantLabel,
         unit_price: unitPrice,
         quantity: reqItem.quantity,
         is_veg: dbItem.is_veg,

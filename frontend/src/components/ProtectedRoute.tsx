@@ -1,5 +1,6 @@
 import React from 'react';
 import { Navigate } from 'react-router-dom';
+import { PageLoader } from './Loader';
 import { getHomePathForRole, useAuth } from '../context/AuthContext';
 import { Role } from '../types';
 
@@ -13,11 +14,7 @@ export function ProtectedRoute({
   const { user, isLoading } = useAuth();
 
   if (isLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50">
-        <div className="text-sm font-medium text-slate-500">Loading workspace...</div>
-      </div>
-    );
+    return <PageLoader fullScreen label="Loading workspace..." />;
   }
 
   if (!user) {
