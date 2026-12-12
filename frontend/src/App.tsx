@@ -13,6 +13,7 @@ import { RestroMenuPage } from './pages/restro-admin/RestroMenuPage';
 import { RestroSettingsPage } from './pages/restro-admin/RestroSettingsPage';
 import { RestroStaffPage } from './pages/restro-admin/RestroStaffPage';
 import { RestroTablesPage } from './pages/restro-admin/RestroTablesPage';
+import { RestroWhatsAppPage } from './pages/restro-admin/RestroWhatsAppPage';
 import { CreateRestaurantPage } from './pages/super-admin/CreateRestaurantPage';
 import { EditRestaurantPage } from './pages/super-admin/EditRestaurantPage';
 import { SuperAdminDashboard } from './pages/super-admin/SuperAdminDashboard';
@@ -125,6 +126,14 @@ export function App() {
             element={
               <ProtectedRoute allowedRoles={['RESTRO_ADMIN']}>
                 <RestroSettingsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/restro/whatsapp"
+            element={
+              <ProtectedRoute allowedRoles={['RESTRO_ADMIN']}>
+                <RestroWhatsAppPage />
               </ProtectedRoute>
             }
           />

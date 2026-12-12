@@ -13,8 +13,12 @@ import {
   emitRestaurantEvent,
   emitSessionEvent,
 } from '../services/socket.service';
-import { sendPaymentWhatsAppForSession } from '../services/whatsapp.service';
+import {
+  sendBroadcastWhatsAppBatch,
+  sendPaymentWhatsAppForSession,
+} from '../services/whatsapp.service';
 import { OrderStatus, PaymentMethod, PaymentStatus, Role, TableSessionStatus } from '../types/db';
+import { normalizePhone } from '../utils/slug';
 
 const router = Router();
 
@@ -1319,6 +1323,200 @@ router.get(
       daily,
       transactions,
     });
+  })
+);
+
+/* ---------------- CUSTOMERS & WHATSAPP MARKETING ---------------- */
+
+router.get(
+  '/customers',
+  asyncHandler(async (req, res) => {
+    const restaurantId = req.user!.restaurantId!;
+
+    const { data: sessions, error } = await supabase
+      .from('table_sessions')
+      .select(
+        'id, customer_name, customer_phone, payment_method, payment_status, created_at, restaurant_tables(table_number, label), orders(id, order_code, status, total_amount, order_items(item_name, quantity))'
+      )
+      .eq('restaurant_id', restaurantId)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      throw new HttpError(500, `Failed loading customer history: ${error.message}`);
+    }
+
+    interface VisitEntry {
+      sessionId: string;
+      visitedAt: string;
+      tableLabel: string;
+      customerName: string;
+      orderCount: number;
+      totalSpent: number;
+      paymentMethod: string;
+      paymentStatus: string;
+      orderCodes: string[];
+      itemsSummary: string[];
+    }
+
+    const customerMap = new Map<
+      string,
+      {
+        phone: string;
+        name: string;
+        visitCount: number;
+        orderCount: number;
+        totalSpent: number;
+        firstVisitAt: string;
+        lastVisitAt: string;
+        latestSessionId: string;
+        lastPaymentMethod: string;
+        visits: VisitEntry[];
+      }
+    >();
+
+    let totalVisits = 0;
+
+    for (const s of sessions || []) {
+      const normalized = normalizePhone(s.customer_phone || '');
+      if (!normalized) continue;
+
+      totalVisits++;
+
+      const tableRel = Array.isArray(s.restaurant_tables)
+        ? s.restaurant_tables[0]
+        : s.restaurant_tables;
+      const tableLabel = tableRel?.label || `Table ${tableRel?.table_number ?? ''}`;
+
+      const validOrders = (
+        (s.orders || []) as Array<{
+          id: string;
+          order_code: string;
+          status: string;
+          total_amount: number;
+          order_items?: Array<{ item_name: string; quantity: number }>;
+        }>
+      ).filter((o) => o.status !== OrderStatus.CANCELLED);
+
+      const sessionSpent = validOrders.reduce((acc, o) => acc + Number(o.total_amount || 0), 0);
+      const itemQtyMap = new Map<string, number>();
+      const orderCodes: string[] = [];
+
+      for (const order of validOrders) {
+        if (order.order_code) orderCodes.push(order.order_code);
+        for (const oi of order.order_items || []) {
+          itemQtyMap.set(oi.item_name, (itemQtyMap.get(oi.item_name) || 0) + Number(oi.quantity || 0));
+        }
+      }
+
+      const itemsSummary = Array.from(itemQtyMap.entries()).map(([itemName, qty]) => `${itemName} x${qty}`);
+
+      const visitEntry: VisitEntry = {
+        sessionId: s.id,
+        visitedAt: s.created_at,
+        tableLabel,
+        customerName: (s.customer_name || 'Guest').trim(),
+        orderCount: validOrders.length,
+        totalSpent: Number(sessionSpent.toFixed(2)),
+        paymentMethod: s.payment_method || PaymentMethod.ONLINE,
+        paymentStatus: s.payment_status || PaymentStatus.UNPAID,
+        orderCodes,
+        itemsSummary,
+      };
+
+      const existing = customerMap.get(normalized);
+      if (!existing) {
+        customerMap.set(normalized, {
+          phone: normalized,
+          name: (s.customer_name || 'Guest').trim(),
+          visitCount: 1,
+          orderCount: validOrders.length,
+          totalSpent: Number(sessionSpent.toFixed(2)),
+          firstVisitAt: s.created_at,
+          lastVisitAt: s.created_at,
+          latestSessionId: s.id,
+          lastPaymentMethod: s.payment_method || PaymentMethod.ONLINE,
+          visits: [visitEntry],
+        });
+      } else {
+        existing.visitCount += 1;
+        existing.orderCount += validOrders.length;
+        existing.totalSpent = Number((existing.totalSpent + sessionSpent).toFixed(2));
+        existing.visits.push(visitEntry);
+        if (s.created_at < existing.firstVisitAt) existing.firstVisitAt = s.created_at;
+        if (s.created_at > existing.lastVisitAt) {
+          existing.lastVisitAt = s.created_at;
+          existing.latestSessionId = s.id;
+          existing.name = (s.customer_name || existing.name).trim();
+          existing.lastPaymentMethod = s.payment_method || existing.lastPaymentMethod;
+        }
+      }
+    }
+
+    for (const c of customerMap.values()) {
+      c.visits.sort((a, b) => b.visitedAt.localeCompare(a.visitedAt));
+    }
+
+    const customers = Array.from(customerMap.values()).sort((a, b) => {
+      if (b.visitCount !== a.visitCount) return b.visitCount - a.visitCount;
+      return b.lastVisitAt.localeCompare(a.lastVisitAt);
+    });
+
+    const repeatCustomers = customers.filter((c) => c.visitCount >= 2).length;
+
+    res.json({
+      summary: {
+        totalCustomers: customers.length,
+        repeatCustomers,
+        totalVisits,
+        whatsappProvider: env.WHATSAPP_PROVIDER,
+      },
+      customers,
+    });
+  })
+);
+
+const whatsappBroadcastSchema = z.object({
+  phones: z.array(z.string().trim().min(5).max(25)).min(1).max(500),
+  message: z.string().trim().min(2).max(2000),
+});
+
+router.post(
+  '/whatsapp/broadcast',
+  asyncHandler(async (req, res) => {
+    const restaurantId = req.user!.restaurantId!;
+    const body = whatsappBroadcastSchema.parse(req.body);
+
+    const uniquePhones = Array.from(new Set(body.phones.map((p) => normalizePhone(p)).filter(Boolean)));
+    if (uniquePhones.length === 0) {
+      throw new HttpError(400, 'Please select at least one valid customer phone number');
+    }
+
+    const { data: sessions } = await supabase
+      .from('table_sessions')
+      .select('id, customer_phone, created_at')
+      .eq('restaurant_id', restaurantId)
+      .order('created_at', { ascending: false });
+
+    const latestSessionByPhone = new Map<string, string>();
+    for (const s of sessions || []) {
+      const normalized = normalizePhone(s.customer_phone || '');
+      if (normalized && !latestSessionByPhone.has(normalized)) {
+        latestSessionByPhone.set(normalized, s.id);
+      }
+    }
+
+    const recipients = uniquePhones.map((phone) => ({
+      phone,
+      latestSessionId: latestSessionByPhone.get(phone) ?? null,
+    }));
+
+    const result = await sendBroadcastWhatsAppBatch({
+      restaurantId,
+      recipients,
+      message: body.message,
+    });
+
+    res.json(result);
   })
 );
 

@@ -6,6 +6,7 @@ import {
   ClipboardList,
   LogOut,
   Menu,
+  MessageCircle,
   PlusCircle,
   QrCode,
   Settings,
@@ -57,6 +58,7 @@ export function AppShell({
       { to: '/restro/menu/create', label: 'Create Menu', icon: <PlusCircle className="h-4 w-4" /> },
       { to: '/restro/tables', label: 'Tables & QR Codes', icon: <QrCode className="h-4 w-4" /> },
       { to: '/restro/staff', label: 'Kitchen & Waiters', icon: <Users className="h-4 w-4" /> },
+      { to: '/restro/whatsapp', label: 'WhatsApp', icon: <MessageCircle className="h-4 w-4" /> },
       { to: '/restro/settings', label: 'Payment QR & Settings', icon: <Settings className="h-4 w-4" /> },
       { to: '/kitchen', label: 'Kitchen View', icon: <ChefHat className="h-4 w-4" /> },
       { to: '/waiter', label: 'Waiter View', icon: <BellRing className="h-4 w-4" /> }

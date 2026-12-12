@@ -36,6 +36,135 @@ function buildAbsoluteMediaUrl(relativeOrAbsoluteUrl: string | null): string | n
   return `${base}${pathPart}`;
 }
 
+async function dispatchWhatsAppMessage({
+  recipientPhone,
+  message,
+  qrImageUrl,
+  logTag,
+}: {
+  recipientPhone: string;
+  message: string;
+  qrImageUrl?: string | null;
+  logTag: string;
+}): Promise<{ status: 'SENT' | 'MOCKED' | 'FAILED'; errorMessage: string | null }> {
+  let status: 'SENT' | 'MOCKED' | 'FAILED' = 'MOCKED';
+  let errorMessage: string | null = null;
+
+  if (env.WHATSAPP_PROVIDER === 'meta') {
+    if (!env.WHATSAPP_PHONE_NUMBER_ID || !env.WHATSAPP_ACCESS_TOKEN) {
+      status = 'FAILED';
+      errorMessage = 'Meta WhatsApp credentials are missing in .env';
+    } else {
+      try {
+        const endpoint = `https://graph.facebook.com/${env.WHATSAPP_API_VERSION}/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
+        const payload = qrImageUrl
+          ? {
+              messaging_product: 'whatsapp',
+              to: recipientPhone,
+              type: 'image',
+              image: {
+                link: qrImageUrl,
+                caption: message,
+              },
+            }
+          : {
+              messaging_product: 'whatsapp',
+              to: recipientPhone,
+              type: 'text',
+              text: { body: message },
+            };
+
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+        });
+
+        if (!response.ok) {
+          const errText = await response.text();
+          status = 'FAILED';
+          errorMessage = `Meta API (${response.status}): ${errText}`;
+        } else {
+          status = 'SENT';
+        }
+      } catch (err) {
+        status = 'FAILED';
+        errorMessage = err instanceof Error ? err.message : 'Unknown Meta API error';
+      }
+    }
+  } else {
+    console.log(`\n--- [${logTag}] ---`);
+    console.log(`To: +${recipientPhone}`);
+    if (qrImageUrl) console.log(`QR Image: ${qrImageUrl}`);
+    console.log(message);
+    console.log('---------------------------------------\n');
+  }
+
+  return { status, errorMessage };
+}
+
+export async function sendBroadcastWhatsAppBatch({
+  restaurantId,
+  recipients,
+  message,
+}: {
+  restaurantId: string;
+  recipients: Array<{ phone: string; latestSessionId?: string | null }>;
+  message: string;
+}) {
+  let sentCount = 0;
+  let mockedCount = 0;
+  let failedCount = 0;
+  const failures: Array<{ phone: string; error: string }> = [];
+
+  for (const target of recipients) {
+    const recipientPhone = normalizePhone(target.phone);
+    if (!recipientPhone) {
+      failedCount++;
+      failures.push({ phone: target.phone, error: 'Invalid phone number' });
+      continue;
+    }
+
+    const { status, errorMessage } = await dispatchWhatsAppMessage({
+      recipientPhone,
+      message,
+      logTag: 'MOCK WHATSAPP OFFER BLAST',
+    });
+
+    if (status === 'SENT') sentCount++;
+    else if (status === 'MOCKED') mockedCount++;
+    else {
+      failedCount++;
+      failures.push({ phone: recipientPhone, error: errorMessage || 'Failed to send' });
+    }
+
+    if (target.latestSessionId) {
+      await supabase.from('whatsapp_logs').insert({
+        restaurant_id: restaurantId,
+        session_id: target.latestSessionId,
+        recipient_phone: recipientPhone,
+        message,
+        qr_image_url: null,
+        provider: env.WHATSAPP_PROVIDER,
+        status,
+        error_message: errorMessage,
+      });
+    }
+  }
+
+  return {
+    total: recipients.length,
+    sentCount,
+    mockedCount,
+    failedCount,
+    provider: env.WHATSAPP_PROVIDER,
+    failures,
+  };
+}
+
 export async function sendPaymentWhatsAppForSession(sessionId: string) {
   const { data: sessionRaw, error: sessionErr } = await supabase
     .from('table_sessions')
@@ -117,61 +246,12 @@ export async function sendPaymentWhatsAppForSession(sessionId: string) {
   const message = messageLines.join('\n');
   const recipientPhone = normalizePhone(session.customer_phone);
 
-  let status: 'SENT' | 'MOCKED' | 'FAILED' = 'MOCKED';
-  let errorMessage: string | null = null;
-
-  if (env.WHATSAPP_PROVIDER === 'meta') {
-    if (!env.WHATSAPP_PHONE_NUMBER_ID || !env.WHATSAPP_ACCESS_TOKEN) {
-      status = 'FAILED';
-      errorMessage = 'Meta WhatsApp credentials are missing in .env';
-    } else {
-      try {
-        const endpoint = `https://graph.facebook.com/${env.WHATSAPP_API_VERSION}/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
-        const payload = qrPublicUrl
-          ? {
-              messaging_product: 'whatsapp',
-              to: recipientPhone,
-              type: 'image',
-              image: {
-                link: qrPublicUrl,
-                caption: message,
-              },
-            }
-          : {
-              messaging_product: 'whatsapp',
-              to: recipientPhone,
-              type: 'text',
-              text: { body: message },
-            };
-
-        const response = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(payload),
-        });
-
-        if (!response.ok) {
-          const errText = await response.text();
-          status = 'FAILED';
-          errorMessage = `Meta API (${response.status}): ${errText}`;
-        } else {
-          status = 'SENT';
-        }
-      } catch (err) {
-        status = 'FAILED';
-        errorMessage = err instanceof Error ? err.message : 'Unknown Meta API error';
-      }
-    }
-  } else {
-    console.log('\n--- [MOCK WHATSAPP PAYMENT MESSAGE] ---');
-    console.log(`To: +${recipientPhone}`);
-    console.log(`QR Image: ${qrPublicUrl ?? 'None uploaded'}`);
-    console.log(message);
-    console.log('---------------------------------------\n');
-  }
+  const { status, errorMessage } = await dispatchWhatsAppMessage({
+    recipientPhone,
+    message,
+    qrImageUrl: qrPublicUrl,
+    logTag: 'MOCK WHATSAPP PAYMENT MESSAGE',
+  });
 
   const nowIso = new Date().toISOString();
 
